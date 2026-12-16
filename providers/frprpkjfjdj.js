@@ -19,15 +19,16 @@ function b64decode(input) {
 }
 
 var PROVIDER_NAME = "frprpkjfjdj";
+var VERSION = "1.1.0";
 var SITE_BASE = b64decode("aHR0cHM6Ly93d3cuZmxpeGNvcm4ubmV0");
 var TMDB_API_KEY = "56db0ec297530920213e1503706b81ff";
 var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 var MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; moto g82 5G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36";
 
 // true: agrega una tarjeta "⚠" con lo que falló. Ponlo en false cuando todo funcione.
-var DEBUG = false;
-// true: descarta los enlaces que la página no marca como latino.
-var SOLO_LATINO = true;
+var DEBUG = true;
+// true: agrega las opciones en castellano, siempre después de las latinas.
+var CON_CASTELLANO = true;
 
 // Series cuyo slug en flixcorn no sale de los títulos de TMDB: { "id de TMDB": "slug" }
 var SLUG_OVERRIDES = {
@@ -39,7 +40,8 @@ var ENABLED_SOURCES = {
     Vidara: true,     // en unas series funciona y en otras no
     Voe: true,        // a veces pide verificación anti-bot
     Streamwish: true, // Streamwish / Vidhide / Filelions / Lulustream
-    Streamtape: true
+    Streamtape: true,
+    Savefiles: true
 };
 
 // ─────────────────────────────────────────────
@@ -305,6 +307,7 @@ function detectSource(url) {
     if (/(^|\.)voe\./.test(host) || host.indexOf("voe") === 0) return "Voe";
     if (/wish|vidhide|filelions|hglink|dhcplay|streamhg|callistanise|dingtezuni|embedwish|swish|vidhidepro|minochinos|lulu|vibuxer|hgcloud/.test(host)) return "Streamwish";
     if (/streamtape|tapecontent|strtape|stape|tape\./.test(host)) return "Streamtape";
+    if (/savefiles|streamhls/.test(host)) return "Savefiles";
     return null;
 }
 
@@ -507,7 +510,54 @@ function extractStreamtape(embedUrl) {
     return tryNext(0);
 }
 
+// SaveFiles: primero el embed; si no trae el video, se pide el reproductor a /dl
+function findSavefilesUrl(html) {
+    var unpacked = unpackPacked(html);
+    var js = ((unpacked ? unpacked + "\n" : "") + html).replace(/\\\//g, "/");
+    var m = /file\s*:\s*["'](https?:\/\/[^"']+\.(?:m3u8|mp4)[^"']*)["']/i.exec(js) ||
+        /["'](https?:\/\/[^"'\s\\<>]+\.m3u8[^"'\s\\<>]*)["']/i.exec(js);
+    return m ? m[1] : null;
+}
+function extractSavefiles(embedUrl) {
+    var origin = getOrigin(embedUrl);
+    var code = embedId(embedUrl);
+    function result(url) {
+        var isHls = url.indexOf(".m3u8") !== -1;
+        return [{
+            url: url,
+            headers: { "Referer": origin + "/", "User-Agent": MOBILE_UA },
+            type: isHls ? "hls" : "mp4",
+            format: isHls ? "HLS" : "MP4"
+        }];
+    }
+    function viaDl(firstInfo) {
+        return fetch(origin + "/dl", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": MOBILE_UA,
+                "Referer": embedUrl,
+                "Origin": origin
+            },
+            body: "op=embed&file_code=" + encodeURIComponent(code) + "&auto=1&referer="
+        }).then(function (resp) {
+            return resp.text().then(function (html) {
+                var url = findSavefilesUrl(html);
+                if (url) return result(url);
+                throw Error("SaveFiles: sin video. Embed " + firstInfo + "; /dl HTTP " + resp.status + " " + describePage(html));
+            });
+        });
+    }
+    return fetchText(embedUrl, SITE_BASE + "/", { "User-Agent": MOBILE_UA }).then(function (r) {
+        var url = findSavefilesUrl(r.html);
+        return url ? result(url) : viaDl("HTTP " + r.status);
+    }, function (e) {
+        return viaDl(e.message);
+    });
+}
+
 var ALL_SOURCES = {
+    Savefiles: { label: "SaveFiles", format: "HLS", extract: extractSavefiles },
     Vidara: { label: "Vidara", format: "HLS", extract: extractVidara },
     Voe: { label: "VOE", format: "HLS", extract: extractVoe },
     Streamwish: { label: "Streamwish", format: "HLS", extract: extractWish },
@@ -518,10 +568,18 @@ Object.keys(ALL_SOURCES).forEach(function (key) {
     if (ENABLED_SOURCES[key]) SOURCE_EXTRACTORS[key] = ALL_SOURCES[key];
 });
 
+// 0 = latino, 1 = castellano, -1 = otros (no se muestran)
+function langRank(lang) {
+    var l = String(lang || "").toLowerCase();
+    if (l === "" || l.indexOf("lat") === 0) return 0;
+    if (/^(es|esp|spa|spain|espana|espanol|cas|cast|castellano)$/.test(l)) return 1;
+    return -1;
+}
+
 function getLangLabel(lang) {
     var l = String(lang || "").toLowerCase();
-    if (l === "lat" || l === "latino" || l === "") return "🇲🇽 LATINO";
-    if (l === "esp" || l === "es" || l === "cast" || l === "cas") return "🇪🇸 CASTELLANO";
+    if (langRank(l) === 0) return "🇲🇽 LATINO";
+    if (langRank(l) === 1) return "🇪🇸 CASTELLANO";
     if (l === "sub" || l === "en" || l === "jp") return "🌐 SUBTITULADO";
     return "🌐 " + l.toUpperCase();
 }
@@ -537,7 +595,7 @@ exports.getStreams = function (tmdbId, type, season, episode) {
 
     function debugCard(reason) {
         console.warn("[" + PROVIDER_NAME + "] " + reason);
-        return { name: PROVIDER_NAME, title: "", url: "https://example.invalid/debug", quality: "⚠ " + reason };
+        return { name: PROVIDER_NAME, title: "", url: "https://example.invalid/debug", quality: "⚠ v" + VERSION + " " + reason };
     }
     function fail(reason) {
         return DEBUG ? [debugCard(reason)] : [];
@@ -553,12 +611,17 @@ exports.getStreams = function (tmdbId, type, season, episode) {
             var allServers = parseServers(page.html);
             if (allServers.length === 0) return fail("Capítulo " + page.slug + " sin códigos de servidor");
 
-            var servers = SOLO_LATINO ? allServers.filter(function (sv) { return sv.lang.indexOf("lat") !== -1; }) : allServers;
-            if (servers.length === 0) {
-                var idiomas = allServers.map(function (sv) { return sv.lang; })
-                    .filter(function (v, i, a) { return a.indexOf(v) === i; }).join(", ");
-                return fail("Sin enlaces en latino (idiomas encontrados: " + idiomas + ")");
-            }
+            var idiomas = allServers.map(function (sv) { return sv.lang; })
+                .filter(function (v, i, a) { return a.indexOf(v) === i; }).join(", ");
+            var maxRank = CON_CASTELLANO ? 1 : 0;
+            var servers = allServers.filter(function (sv) {
+                var r = langRank(sv.lang);
+                return r >= 0 && r <= maxRank;
+            });
+            // Latino primero, castellano al final
+            servers = servers.filter(function (sv) { return langRank(sv.lang) === 0; })
+                .concat(servers.filter(function (sv) { return langRank(sv.lang) === 1; }));
+            if (servers.length === 0) return fail("Sin enlaces en español (idiomas encontrados: " + idiomas + ")");
 
             var errors = [];
             return Promise.all(servers.map(function (server) {
@@ -583,7 +646,7 @@ exports.getStreams = function (tmdbId, type, season, episode) {
                                 url: resolved.url,
                                 quality: "📺 " + (resolved.label || source.label) + " (" + (resolved.format || source.format) + ")\n" +
                                     server.quality + " | WEB-DL\n" + getLangLabel(server.lang) +
-                                    (DEBUG ? "\n🔗 " + String(resolved.url).slice(0, 150) : ""),
+                                    (DEBUG ? "\nv" + VERSION + "\n🔗 " + String(resolved.url).slice(0, 150) : ""),
                                 headers: resolved.headers
                             };
                             if (resolved.type) s.type = resolved.type;
@@ -602,7 +665,7 @@ exports.getStreams = function (tmdbId, type, season, episode) {
                     return fail("Sin streams. " + servers.length + " códigos. " + errors.slice(0, 4).join(" | "));
                 }
                 console.log("[" + PROVIDER_NAME + "] ✓ " + final.length + " streams devueltos");
-                if (DEBUG && errors.length > 0) final.push(debugCard(errors.slice(0, 8).join(" | ")));
+                if (DEBUG) final.push(debugCard("Idiomas: " + idiomas + (errors.length ? " | " + errors.slice(0, 8).join(" | ") : "")));
                 return final;
             });
         });
