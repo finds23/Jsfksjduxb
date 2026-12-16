@@ -1,12 +1,12 @@
 {
   "name": "frprpkjfjdj",
-  "version": "2.8",
+  "version": "2.9",
   "scrapers": [
     {
       "id": "frprpkjfjdj",
       "name": "frprpkjfjdj",
       "description": ".",
-      "version": "2.8",
+      "version": "2.9",
       "author": "-",
       "supportedTypes": [
         "tv"
