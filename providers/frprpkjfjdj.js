@@ -19,14 +19,14 @@ function b64decode(input) {
 }
 
 var PROVIDER_NAME = "frprpkjfjdj";
-var VERSION = "1.2.0";
+var VERSION = "1.2.1";
 var SITE_BASE = b64decode("aHR0cHM6Ly93d3cuZmxpeGNvcm4ubmV0");
 var TMDB_API_KEY = "56db0ec297530920213e1503706b81ff";
 var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 var MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; moto g82 5G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36";
 
 // true: agrega una tarjeta "⚠" con lo que falló. Ponlo en false cuando todo funcione.
-var DEBUG = true;
+var DEBUG = false;
 // true: agrega las opciones en castellano, siempre después de las latinas.
 var CON_CASTELLANO = true;
 
@@ -650,7 +650,7 @@ exports.getStreams = function (tmdbId, type, season, episode) {
                                 // El número va primero porque Nuvio parece ordenar las tarjetas por este texto
                                 quality: (langRank(server.lang) + 1) + " · " + getLangLabel(server.lang) + "\n📺 " + (resolved.label || source.label) + " (" + (resolved.format || source.format) + ")\n" +
                                     server.quality + " | WEB-DL" +
-                                    (DEBUG ? "\nv" + VERSION + "\n🔗 " + String(resolved.url).slice(0, 150) : ""),
+                                    "\nv" + VERSION + (DEBUG ? "\n🔗 " + String(resolved.url).slice(0, 150) : ""),
                                 headers: resolved.headers
                             };
                             if (resolved.type) s.type = resolved.type;
