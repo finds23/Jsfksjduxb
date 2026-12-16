@@ -19,7 +19,7 @@ function b64decode(input) {
 }
 
 var PROVIDER_NAME = "frprpkjfjdj";
-var VERSION = "1.1.0";
+var VERSION = "1.2.0";
 var SITE_BASE = b64decode("aHR0cHM6Ly93d3cuZmxpeGNvcm4ubmV0");
 var TMDB_API_KEY = "56db0ec297530920213e1503706b81ff";
 var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -151,10 +151,13 @@ function fetchEpisodePage(tmdbId, titles, season, episode) {
     titles.forEach(function (t) {
         var sl = slugify(t);
         // Un slug de menos de 3 letras (ej. "x") nunca es una serie real
-        if (sl.length >= 3 && slugs.indexOf(sl) === -1) slugs.push(sl);
+        // flixcorn a veces quita la "y" del nombre, así que se prueban las dos formas
+        [sl, sl.replace(/-y-/g, "-")].forEach(function (v) {
+            if (v.length >= 3 && slugs.indexOf(v) === -1) slugs.push(v);
+        });
     });
     var tried = [];
-    return Promise.all(slugs.slice(0, 12).map(function (slug) {
+    return Promise.all(slugs.slice(0, 18).map(function (slug) {
         var url = SITE_BASE + "/ver/" + slug + "/temporada-" + season + "/capitulo-" + episode + ".html";
         return fetchText(url).then(function (r) {
             // El sitio responde 200 aunque la página no exista, por eso se buscan los servidores
@@ -644,8 +647,9 @@ exports.getStreams = function (tmdbId, type, season, episode) {
                                 name: PROVIDER_NAME,
                                 title: "",
                                 url: resolved.url,
-                                quality: "📺 " + (resolved.label || source.label) + " (" + (resolved.format || source.format) + ")\n" +
-                                    server.quality + " | WEB-DL\n" + getLangLabel(server.lang) +
+                                // El número va primero porque Nuvio parece ordenar las tarjetas por este texto
+                                quality: (langRank(server.lang) + 1) + " · " + getLangLabel(server.lang) + "\n📺 " + (resolved.label || source.label) + " (" + (resolved.format || source.format) + ")\n" +
+                                    server.quality + " | WEB-DL" +
                                     (DEBUG ? "\nv" + VERSION + "\n🔗 " + String(resolved.url).slice(0, 150) : ""),
                                 headers: resolved.headers
                             };
